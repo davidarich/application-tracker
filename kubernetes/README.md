@@ -7,8 +7,7 @@ database.
 
 | File                      | What it is                                                                                            |
 | ------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `kustomization.yaml`      | Images and tags, settings (a ConfigMap) and secrets: **edit this**                                    |
-| `secrets.env.example`     | The secrets to put in `secrets.env` (not committed)                                                   |
+| `kustomization.yaml`      | Images and tags, settings (a ConfigMap) and the components to use: **edit this**                      |
 | `namespace.yaml`          | The `app-tracker` namespace, enforcing the `restricted` Pod Security Standard                         |
 | `serviceaccount.yaml`     | The pods' service account, with no Kubernetes API access                                              |
 | `migrate-job.yaml`        | A Job that applies database migrations for each release                                               |
@@ -18,6 +17,7 @@ database.
 | `uploads-pvc.yaml`        | The volume for uploaded files, used by the web pods                                                   |
 | `ingress.yaml`            | HTTPS for the site and the MCP server, on two hostnames                                               |
 | `network-policy.yaml`     | Denies connections into the namespace except to the app's HTTP ports                                  |
+| `components/secrets-env/` | The `app-tracker-secrets` Secret, generated from `secrets.env` (not committed; see the example)       |
 | `components/postgres/`    | Optional: PostgreSQL in the cluster (a StatefulSet), when there's no managed database                 |
 
 ## What you need
@@ -45,18 +45,19 @@ database.
 
 ## Deploying
 
-1. In `kustomization.yaml`, set the images' registry and tag, and the
-   hostnames in the ConfigMap. Use the same hostnames in `ingress.yaml`.
-2. Create the secrets:
+1. In `kustomization.yaml`, uncomment `images:` and set the images' registry
+   and tag, and set the hostnames in the ConfigMap. Use the same hostnames in
+   `ingress.yaml`.
+2. Create the secrets, and uncomment `components/secrets-env` in
+   `kustomization.yaml`:
 
    ```powershell
-   Copy-Item kubernetes/secrets.env.example kubernetes/secrets.env
-   # then fill in kubernetes/secrets.env
+   Copy-Item kubernetes/components/secrets-env/secrets.env.example kubernetes/components/secrets-env/secrets.env
+   # then fill in kubernetes/components/secrets-env/secrets.env
    ```
 
-   To run PostgreSQL in the cluster, uncomment `components/postgres` in
-   `kustomization.yaml` and use the in-cluster `DJANGO_DATABASE_URL` from the
-   example.
+   To run PostgreSQL in the cluster, also uncomment `components/postgres` and
+   use the in-cluster `DJANGO_DATABASE_URL` from the example.
 3. Check what will be applied, then apply it:
 
    ```powershell
@@ -86,6 +87,35 @@ applied the release's migrations, then replace the old pods one at a time. Old
 pods keep serving meanwhile, so a release's migrations must work with the
 previous release's code (add columns before using them, remove them a release
 later).
+
+## As a base for an overlay
+
+For GitOps (e.g. Argo CD), use this folder as a remote Kustomize base, pinned
+to a commit, and keep your own settings in an overlay:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/davidarich/application-tracker//kubernetes?ref=<commit>
+images:
+  - name: app-tracker
+    newName: registry.example.com/app-tracker
+    newTag: <tag>
+  # ... app-tracker-api and app-tracker-mcp, the same tag
+configMapGenerator:
+  - name: app-tracker-config
+    behavior: merge
+    literals:
+      - DJANGO_ALLOWED_HOSTS=tracker.example.org,mcp.tracker.example.org,localhost
+      # ... and the other hostname settings
+```
+
+The base generates no Secret: provide `app-tracker-secrets` with
+`DJANGO_SECRET_KEY` and `DJANGO_DATABASE_URL` (e.g. a sealed or external
+secret), and patch the Ingress hosts, the uploads volume and the replicas as
+needed. The migrate Job's pod template can't be changed, so a GitOps tool must
+replace it for each release (with Argo CD, make it a sync hook).
 
 ## How it's set up
 

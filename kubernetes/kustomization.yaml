@@ -24,25 +24,32 @@ resources:
   - ingress.yaml
   - network-policy.yaml
 
-# A PostgreSQL StatefulSet in the cluster, for when there's no managed
-# database. Point DJANGO_DATABASE_URL in secrets.env at it (see the example).
+# The pods read the Secret app-tracker-secrets (DJANGO_SECRET_KEY,
+# DJANGO_DATABASE_URL). components/secrets-env generates it from a secrets.env
+# file; leave that out when the Secret comes from elsewhere (e.g. a sealed
+# secret in an overlay that uses this folder as its base).
+# components/postgres adds a PostgreSQL StatefulSet, for when there's no
+# managed database: point DJANGO_DATABASE_URL in secrets.env at it (see the
+# example).
 # components:
+#   - components/secrets-env
 #   - components/postgres
 
-# The three images the Dockerfile builds (targets web, api and mcp). Push them
-# to your registry and set the tag here, e.g. with
+# The manifests use the image names app-tracker, app-tracker-api and
+# app-tracker-mcp: the three targets of the Dockerfile (web, api and mcp).
+# Push them to your registry and point the names at it, here or in an overlay:
 #   kustomize edit set image app-tracker=registry.example.com/app-tracker:1.4.0
 # All three must be the same version: api and mcp wait for its migrations.
-images:
-  - name: app-tracker
-    newName: registry.example.com/app-tracker
-    newTag: "1.0.0"
-  - name: app-tracker-api
-    newName: registry.example.com/app-tracker-api
-    newTag: "1.0.0"
-  - name: app-tracker-mcp
-    newName: registry.example.com/app-tracker-mcp
-    newTag: "1.0.0"
+# images:
+#   - name: app-tracker
+#     newName: registry.example.com/app-tracker
+#     newTag: "1.0.0"
+#   - name: app-tracker-api
+#     newName: registry.example.com/app-tracker-api
+#     newTag: "1.0.0"
+#   - name: app-tracker-mcp
+#     newName: registry.example.com/app-tracker-mcp
+#     newTag: "1.0.0"
 
 # Settings shared by every pod. The generated name has a hash of the contents,
 # so changing a value here rolls out the Deployments that use it.
@@ -63,11 +70,3 @@ configMapGenerator:
       # for apps such as Claude Code.
       - DJANGO_MCP_ALLOWED_ORIGINS=
       - DJANGO_DB_CONN_MAX_AGE=60
-
-# DJANGO_SECRET_KEY and DJANGO_DATABASE_URL, from secrets.env (not committed;
-# copy secrets.env.example). For GitOps, replace this with a sealed or
-# external secret named app-tracker-secrets.
-secretGenerator:
-  - name: app-tracker-secrets
-    envs:
-      - secrets.env
