@@ -1,0 +1,55 @@
+# Two public hostnames, both over HTTPS (OAuth requires it):
+#   tracker.example.com      the site; /api/ goes to the API-only pods
+#   mcp.tracker.example.com  the MCP server
+# Keep them in step with DJANGO_ALLOWED_HOSTS, DJANGO_OAUTH_ISSUER and
+# DJANGO_MCP_RESOURCE_URL in kustomization.yaml.
+#
+# The controller must set X-Forwarded-Proto and X-Forwarded-For, overwriting
+# any a client sent (most do by default).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app-tracker
+  labels:
+    app.kubernetes.io/name: app-tracker
+  # annotations:
+    # With cert-manager, to issue the certificate in app-tracker-tls:
+    # cert-manager.io/cluster-issuer: letsencrypt
+    # Resume PDFs are uploaded through the site: if your controller limits
+    # request bodies (some allow only 1 MB), raise it with its own annotation.
+spec:
+  # Leave out to use the cluster's default IngressClass.
+  # ingressClassName: <your ingress class>
+  tls:
+    - hosts:
+        - tracker.example.com
+        - mcp.tracker.example.com
+      secretName: app-tracker-tls
+  rules:
+    - host: tracker.example.com
+      http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: app-tracker-api
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app-tracker-web
+                port:
+                  name: http
+    - host: mcp.tracker.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app-tracker-mcp
+                port:
+                  name: http

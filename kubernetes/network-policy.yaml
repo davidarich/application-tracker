@@ -1,0 +1,36 @@
+# Nothing in the namespace accepts connections unless a policy below allows
+# them. (Enforced only by a CNI plugin with NetworkPolicy support, such as
+# Calico or Cilium.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+# The web, API and MCP pods accept HTTP on their own port only. To accept it
+# only from the ingress controller, add a `from` to the rule with the
+# controller's namespace, e.g.:
+#   - from:
+#       - namespaceSelector:
+#           matchLabels:
+#             kubernetes.io/metadata.name: ingress-controller
+#     ports:
+#       - port: http
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-tracker-http
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [web, api, mcp]
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: http

@@ -1,0 +1,73 @@
+# Job Tracker on Kubernetes: the web app, the JSON API and the MCP server as
+# three Deployments, sharing a PostgreSQL database. See README.md here.
+#
+#   kubectl apply -k kubernetes/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: app-tracker
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: app-tracker
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - uploads-pvc.yaml
+  - migrate-job.yaml
+  - web.yaml
+  - api.yaml
+  - mcp.yaml
+  - ingress.yaml
+  - network-policy.yaml
+
+# A PostgreSQL StatefulSet in the cluster, for when there's no managed
+# database. Point DJANGO_DATABASE_URL in secrets.env at it (see the example).
+# components:
+#   - components/postgres
+
+# The three images the Dockerfile builds (targets web, api and mcp). Push them
+# to your registry and set the tag here, e.g. with
+#   kustomize edit set image app-tracker=registry.example.com/app-tracker:1.4.0
+# All three must be the same version: api and mcp wait for its migrations.
+images:
+  - name: app-tracker
+    newName: registry.example.com/app-tracker
+    newTag: "1.0.0"
+  - name: app-tracker-api
+    newName: registry.example.com/app-tracker-api
+    newTag: "1.0.0"
+  - name: app-tracker-mcp
+    newName: registry.example.com/app-tracker-mcp
+    newTag: "1.0.0"
+
+# Settings shared by every pod. The generated name has a hash of the contents,
+# so changing a value here rolls out the Deployments that use it.
+configMapGenerator:
+  - name: app-tracker-config
+    literals:
+      - DJANGO_DEBUG=0
+      # Every public hostname, plus localhost for the kubelet's probes.
+      - DJANGO_ALLOWED_HOSTS=tracker.example.com,mcp.tracker.example.com,localhost
+      # The public URLs clients use (https): the web app, and the MCP server.
+      - DJANGO_OAUTH_ISSUER=https://tracker.example.com
+      - DJANGO_MCP_RESOURCE_URL=https://mcp.tracker.example.com/mcp
+      # The ingress controller terminates TLS and adds X-Forwarded-For.
+      # Add one for each further proxy or load balancer that adds to it.
+      - DJANGO_BEHIND_HTTPS_PROXY=1
+      - DJANGO_TRUSTED_PROXY_COUNT=1
+      # Browser origins of web-based MCP clients (comma-separated); none needed
+      # for apps such as Claude Code.
+      - DJANGO_MCP_ALLOWED_ORIGINS=
+      - DJANGO_DB_CONN_MAX_AGE=60
+
+# DJANGO_SECRET_KEY and DJANGO_DATABASE_URL, from secrets.env (not committed;
+# copy secrets.env.example). For GitOps, replace this with a sealed or
+# external secret named app-tracker-secrets.
+secretGenerator:
+  - name: app-tracker-secrets
+    envs:
+      - secrets.env

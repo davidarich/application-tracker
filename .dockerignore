@@ -26,3 +26,5 @@ assets/css/tailwind.css
 # CI and development scripts
 .github
 scripts
+# Kubernetes manifests (and their secrets.env)
+kubernetes

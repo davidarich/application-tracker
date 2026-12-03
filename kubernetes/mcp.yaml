@@ -1,0 +1,204 @@
+# The MCP server for AI agents (Streamable HTTP at /mcp). Stateless, so any
+# replica can answer any request.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-tracker-mcp
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: mcp
+spec:
+  # No replicas: the HorizontalPodAutoscaler below sets them.
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app-tracker
+      app.kubernetes.io/component: mcp
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: app-tracker
+        app.kubernetes.io/component: mcp
+    spec:
+      serviceAccountName: app-tracker
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: app-tracker
+              app.kubernetes.io/component: mcp
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: app-tracker
+              app.kubernetes.io/component: mcp
+      initContainers:
+        # Start only once the migrate Job has brought the database up to date.
+        - name: wait-for-migrations
+          image: app-tracker-mcp
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - until python manage.py migrate --check >/dev/null; do echo "Waiting for migrations..."; sleep 5; done
+          envFrom:
+            - configMapRef:
+                name: app-tracker-config
+            - secretRef:
+                name: app-tracker-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: mcp
+          image: app-tracker-mcp
+          imagePullPolicy: IfNotPresent
+          command:
+            - uvicorn
+            - mcp_server.asgi:app
+            - --host=0.0.0.0
+            - --port=8002
+            - --workers=2
+            - --timeout-graceful-shutdown=25
+          ports:
+            - name: http
+              containerPort: 8002
+          envFrom:
+            - configMapRef:
+                name: app-tracker-config
+            - secretRef:
+                name: app-tracker-secrets
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              # The pod's IP isn't in DJANGO_ALLOWED_HOSTS.
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            # Keep serving while the ingress stops sending new requests.
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-tracker-mcp
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: mcp
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: mcp
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: app-tracker-mcp
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: mcp
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: app-tracker-mcp
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: app-tracker-mcp
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: mcp
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app-tracker
+      app.kubernetes.io/component: mcp

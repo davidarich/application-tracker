@@ -30,3 +30,6 @@ db.sqlite3-shm
 
 # Ruff
 .ruff_cache
+
+# Kubernetes secrets (see kubernetes/secrets.env.example)
+/kubernetes/secrets.env

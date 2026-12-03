@@ -177,6 +177,16 @@ OAUTH_RATE_LIMITS = {
 # the proxy's address, and so one rate limit.
 TRUSTED_PROXY_COUNT = int(os.environ.get("DJANGO_TRUSTED_PROXY_COUNT", "0"))
 
+# Behind a reverse proxy that terminates HTTPS (e.g. a Kubernetes ingress),
+# the app gets plain HTTP: trust the proxy's X-Forwarded-Proto to tell it the
+# request was secure (or CSRF checks refuse the https Origin of form posts),
+# and send cookies over HTTPS only. Set it only when such a proxy sets (and
+# overwrites) that header: clients could send it themselves otherwise.
+if os.environ.get("DJANGO_BEHIND_HTTPS_PROXY", "0") == "1":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
 
 # Error reports (emails to ADMINS, error trackers) leave out API tokens, as
 # well as the passwords and keys Django already hides.

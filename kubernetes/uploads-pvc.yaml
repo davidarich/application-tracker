@@ -1,0 +1,19 @@
+# Uploaded files (resumes, profile photos), used only by the web pods. Every
+# web replica mounts it, so it must be ReadWriteMany (e.g. NFS, CephFS, Azure
+# Files, EFS). Without such a storage class, use ReadWriteOnce and run one web
+# replica: in web.yaml set the HPA's minReplicas and maxReplicas to 1 and the
+# Deployment's strategy to Recreate.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: app-tracker-uploads
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: web
+spec:
+  accessModes:
+    - ReadWriteMany
+  # storageClassName: <an RWX storage class>
+  resources:
+    requests:
+      storage: 5Gi

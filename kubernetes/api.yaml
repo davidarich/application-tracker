@@ -1,0 +1,205 @@
+# The JSON API on its own (/api/v1/), including the OAuth token and client
+# registration endpoints. The ingress sends /api/ here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-tracker-api
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: api
+spec:
+  # No replicas: the HorizontalPodAutoscaler below sets them.
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app-tracker
+      app.kubernetes.io/component: api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: app-tracker
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: app-tracker
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: app-tracker
+              app.kubernetes.io/component: api
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: app-tracker
+              app.kubernetes.io/component: api
+      initContainers:
+        # Start only once the migrate Job has brought the database up to date.
+        - name: wait-for-migrations
+          image: app-tracker-api
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - until python manage.py migrate --check >/dev/null; do echo "Waiting for migrations..."; sleep 5; done
+          envFrom:
+            - configMapRef:
+                name: app-tracker-config
+            - secretRef:
+                name: app-tracker-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: api
+          image: app-tracker-api
+          imagePullPolicy: IfNotPresent
+          command:
+            - gunicorn
+            - app_tracker.wsgi:application
+            - --bind=0.0.0.0:8001
+            - --workers=2
+            - --worker-tmp-dir=/tmp
+            - --graceful-timeout=25
+            - --access-logfile=-
+          ports:
+            - name: http
+              containerPort: 8001
+          envFrom:
+            - configMapRef:
+                name: app-tracker-config
+            - secretRef:
+                name: app-tracker-secrets
+          startupProbe:
+            httpGet:
+              path: /api/v1/openapi.json
+              port: http
+              # The pod's IP isn't in DJANGO_ALLOWED_HOSTS.
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/v1/openapi.json
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v1/openapi.json
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            # Keep serving while the ingress stops sending new requests.
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-tracker-api
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: app-tracker-api
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: app-tracker-api
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: app-tracker-api
+  labels:
+    app.kubernetes.io/name: app-tracker
+    app.kubernetes.io/component: api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app-tracker
+      app.kubernetes.io/component: api

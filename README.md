@@ -458,6 +458,7 @@ The web app is the OAuth authorization server, as the MCP spec asks:
 | `DJANGO_MCP_RESOURCE_URL`    | `http://localhost:8002/mcp` | The MCP server's public URL, ending in its path. **Set it** in production, with https                |
 | `DJANGO_MCP_ALLOWED_ORIGINS` | none                        | Comma-separated browser origins allowed to call the MCP server (web-based clients only)              |
 | `DJANGO_TRUSTED_PROXY_COUNT` | `0`                         | Reverse proxies in front of the app, so rate limits read the client's address from `X-Forwarded-For` |
+| `DJANGO_BEHIND_HTTPS_PROXY`  | `0`                         | `1` behind a proxy that terminates HTTPS: trusts its `X-Forwarded-Proto` and sends cookies over HTTPS only |
 
 All processes need the first two: the web app and the API (which serves the
 token endpoint too) check the `resource` clients send against them.
@@ -589,3 +590,9 @@ To use a PostgreSQL server elsewhere, such as a managed one, set only
 | `DJANGO_DB_CONN_MAX_AGE` | `60`                                 | Seconds a PostgreSQL connection is kept open for reuse                      |
 | `DJANGO_MEDIA_ROOT`      | `/app/data/uploads`                  | Folder where uploaded files are stored                                      |
 | `DJANGO_ROLE`            | `web` (`api`, `mcp` in those images) | `web` serves the site and the API; `api` only the API; `mcp` the MCP server |
+
+## Kubernetes
+
+`kubernetes/` has manifests for running the web app, the API and the MCP
+server as Deployments in a Kubernetes cluster, with PostgreSQL. See
+[kubernetes/README.md](kubernetes/README.md).
